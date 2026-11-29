@@ -2,8 +2,8 @@
   "id": "menu",
   "name": "Menu",
   "kind": "app",
-  "version": "0.7.0",
-  "image": "ghcr.io/thezigpc/menu:0.7.0",
+  "version": "0.8.0",
+  "image": "ghcr.io/thezigpc/menu:0.8.0",
   "port": 3005,
   "sdk": { "version": "0.24.1", "level": 1 },
   "routes": {

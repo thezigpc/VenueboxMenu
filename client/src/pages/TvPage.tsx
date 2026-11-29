@@ -1,11 +1,16 @@
-// /tv: the full-screen slideshow cast to the bar's TVs. Nobody can touch it, it runs for
-// days, and it must never show an error: it keeps the last good playlist through network
-// blips, skips images that won't load, and reloads itself when the server is updated.
+// /tv: the full-screen slideshow cast to the bar's TVs. It runs for days, and it must never
+// show an error: it keeps the last good playlist through network blips, skips images that
+// won't load, and reloads itself when the server is updated.
+//
+// Someone with the TV's remote (or a keyboard) can page through it: right/down/PageDown/next
+// track/Enter go forward, left/up/PageUp/previous track go back. On a touch screen a tap on
+// the right half goes forward and the left half back (a swipe works too). A manual move
+// restarts that slide's timer, and only slides that are on now are visited.
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import QRCode from "qrcode";
 import { activeAnnouncement, bgUrl, getVenue, isOnBox, tableMode, type VenueContext } from "@bargames/sdk/client";
-import { activeSlides, describeWeather, initialRotation, nextItem, type Playlist, type RotationState, type ShowItem, type Transition } from "@menu/shared";
+import { activeSlides, describeWeather, initialRotation, nextItem, stepSlide, type Playlist, type RotationState, type ShowItem, type Transition } from "@menu/shared";
 import { useNow, usePlaylist } from "../usePlaylist";
 import { useVenue } from "../useVenue";
 import { WeatherIconSvg, WeatherSlide } from "../Weather";
@@ -43,8 +48,17 @@ function preload(url: string): Promise<boolean> {
 const sameItem = (a: ShowItem | null, b: ShowItem) =>
   !!a && a.kind === b.kind && (b.kind !== "slide" || (a.kind === "slide" && a.slide.id === b.slide.id));
 
-function useSlideshow(playlist: Playlist | null, clockOffset: number): Layer[] {
+/** Where a manual move landed ("2 / 7"), shown for a moment. */
+interface Position {
+  index: number;
+  count: number;
+  /** Changes on every move, so the badge restarts its timer. */
+  seq: number;
+}
+
+function useSlideshow(playlist: Playlist | null, clockOffset: number) {
   const [layers, setLayers] = useState<Layer[]>([]);
+  const [position, setPosition] = useState<Position | null>(null);
   const pl = useRef(playlist);
   pl.current = playlist;
   const offset = useRef(clockOffset);
@@ -57,6 +71,22 @@ function useSlideshow(playlist: Playlist | null, clockOffset: number): Layer[] {
   const keySeq = useRef(0);
   const busy = useRef(false);
   const alive = useRef(true);
+
+  /** Puts an item up (with its transition) and starts its timer. */
+  const present = useCallback((picked: ShowItem, p: Playlist) => {
+    if (!sameItem(current.current, picked)) {
+      const t = picked.kind === "slide" ? picked.slide.transition : p.transition;
+      const layer: Layer = { key: ++keySeq.current, item: picked, weather: p.weather, transition: current.current && t !== "none" ? t : null };
+      setLayers((prev) => [...prev.slice(-1), layer]);
+      clearTimeout(cleanup.current);
+      cleanup.current = setTimeout(() => setLayers((prev) => prev.slice(-1)), FADE_MS + 200);
+    }
+    current.current = picked;
+    clearTimeout(timer.current);
+    // eslint-disable-next-line @typescript-eslint/no-use-before-define
+    timer.current = setTimeout(() => void advanceRef.current(), picked.durationMs);
+  }, []);
+  const advanceRef = useRef<() => Promise<void>>(async () => undefined);
 
   const advance = useCallback(async () => {
     if (busy.current || !alive.current) return;
@@ -96,20 +126,44 @@ function useSlideshow(playlist: Playlist | null, clockOffset: number): Layer[] {
         return;
       }
       if (!picked) picked = { kind: "empty", durationMs: p.defaultDurationSec * 1000 };
-
-      if (!sameItem(current.current, picked)) {
-        const t = picked.kind === "slide" ? picked.slide.transition : p.transition;
-        const layer: Layer = { key: ++keySeq.current, item: picked, weather: p.weather, transition: current.current && t !== "none" ? t : null };
-        setLayers((prev) => [...prev.slice(-1), layer]);
-        clearTimeout(cleanup.current);
-        cleanup.current = setTimeout(() => setLayers((prev) => prev.slice(-1)), FADE_MS + 200);
-      }
-      current.current = picked;
-      timer.current = setTimeout(() => void advance(), picked.durationMs);
+      present(picked, p);
     } finally {
       busy.current = false;
     }
-  }, []);
+  }, [present]);
+  advanceRef.current = advance;
+
+  /** A manual move: the next (1) or previous (-1) slide that's on now; its timer starts over. */
+  const step = useCallback(
+    async (dir: 1 | -1) => {
+      if (busy.current || !alive.current) return;
+      const p = pl.current;
+      if (!p) return;
+      busy.current = true;
+      try {
+        const now = Date.now() + offset.current;
+        rotation.current ??= initialRotation(now);
+        const usable = { ...p, slides: p.slides.filter((s) => !failed.current.has(s.id)) };
+        for (let tries = 0; tries < usable.slides.length; tries++) {
+          const r = stepSlide(rotation.current, usable, now, dir);
+          if (!r || r.item.kind !== "slide") return;
+          rotation.current = r.state;
+          if (!alive.current) return;
+          if (await preload(bgUrl(r.item.slide.url))) {
+            present(r.item, p);
+            setPosition((prev) => ({ index: r.position.index, count: r.position.count, seq: (prev?.seq ?? 0) + 1 }));
+            return;
+          }
+          // Won't load: skip it for a minute and keep going the same way.
+          failed.current.set(r.item.slide.id, Date.now());
+          usable.slides = usable.slides.filter((s) => s.id !== (r.item as { slide: { id: string } }).slide.id);
+        }
+      } finally {
+        busy.current = false;
+      }
+    },
+    [present],
+  );
 
   // Declared first so StrictMode's remount marks it alive before the playlist effect runs.
   useEffect(() => {
@@ -136,7 +190,87 @@ function useSlideshow(playlist: Playlist | null, clockOffset: number): Layer[] {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [playlist?.version]);
 
-  return layers;
+  return { layers, step, position };
+}
+
+/** Remote/keyboard keys → a move. Enter is "next"; Escape (the remote's Back) does nothing. */
+const KEY_DIR: Record<string, 1 | -1> = {
+  ArrowRight: 1,
+  ArrowDown: 1,
+  PageDown: 1,
+  MediaTrackNext: 1,
+  Enter: 1,
+  ArrowLeft: -1,
+  ArrowUp: -1,
+  PageUp: -1,
+  MediaTrackPrevious: -1,
+};
+
+/** A finger (or mouse) that moved less than this is a tap. */
+const TAP_SLOP_PX = 24;
+/** A mostly sideways move longer than this is a swipe. */
+const SWIPE_MIN_PX = 60;
+
+/** Keys from the remote or a keyboard, and taps or swipes on a touch screen, page the slides. */
+function useManualMoves(step: (dir: 1 | -1) => void, enabled: boolean) {
+  useEffect(() => {
+    if (!enabled) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.altKey || e.metaKey || e.defaultPrevented) return;
+      const dir = KEY_DIR[e.key];
+      if (!dir) return;
+      e.preventDefault();
+      step(dir);
+    };
+    let down: { x: number; y: number; id: number } | null = null;
+    const onDown = (e: PointerEvent) => {
+      if (e.button !== 0 || !e.isPrimary) return;
+      down = { x: e.clientX, y: e.clientY, id: e.pointerId };
+    };
+    const onUp = (e: PointerEvent) => {
+      const d = down;
+      down = null;
+      if (!d || d.id !== e.pointerId) return;
+      // Links and buttons on the page keep working.
+      if ((e.target as Element | null)?.closest?.("a, button, input, select, textarea")) return;
+      const dx = e.clientX - d.x;
+      const dy = e.clientY - d.y;
+      if (Math.abs(dx) >= SWIPE_MIN_PX && Math.abs(dx) > Math.abs(dy) * 1.5) {
+        step(dx < 0 ? 1 : -1); // swipe left: next, like turning a page
+        return;
+      }
+      if (Math.hypot(dx, dy) > TAP_SLOP_PX) return; // a drag that's neither: nothing
+      step(e.clientX >= window.innerWidth / 2 ? 1 : -1);
+    };
+    const onCancel = () => (down = null);
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("pointerdown", onDown);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onCancel);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("pointerdown", onDown);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onCancel);
+    };
+  }, [step, enabled]);
+}
+
+/** "2 / 7" for a couple of seconds after a manual move. */
+function PositionBadge({ position }: { position: Position | null }) {
+  const [shown, setShown] = useState<Position | null>(null);
+  useEffect(() => {
+    if (!position) return;
+    setShown(position);
+    const t = setTimeout(() => setShown(null), 2500);
+    return () => clearTimeout(t);
+  }, [position]);
+  if (!shown) return null;
+  return (
+    <div className="tv-pos" aria-live="polite">
+      {shown.index} / {shown.count}
+    </div>
+  );
 }
 
 /** Box: the SDK's table mode (pointer, wake lock, shared-screen marker). Standalone: our own wake lock. */
@@ -260,7 +394,9 @@ export function TvPage() {
   const { playlist, clockOffset } = usePlaylist({ intervalMs: preview ? 3000 : 5000, reloadOnNewBuild: !preview });
   const venue = useVenue();
   useTvChrome(preview);
-  const layers = useSlideshow(playlist, clockOffset);
+  const { layers, step, position } = useSlideshow(playlist, clockOffset);
+  // Not in the admin's live preview: clicks there are the admin's, not a guest's.
+  useManualMoves(step, !preview);
   const now = useNow(5000);
   const onBox = isOnBox(venue);
   // The staff's announcement, drawn as a TV-sized strip. SDK 0.11.0: "show" can keep it to
@@ -285,7 +421,7 @@ export function TvPage() {
   const sharesQrCorner = overlay?.position === "bottom-right";
 
   return (
-    <div className={`tv-page${announcement ? ` has-announce-${announceAt}` : ""}`}>
+    <div className={`tv-page${preview ? "" : " tv-touch"}${announcement ? ` has-announce-${announceAt}` : ""}`}>
       {layers.map((l) => (
         <LayerView key={l.key} layer={l} name={name} venue={venue} />
       ))}
@@ -295,6 +431,7 @@ export function TvPage() {
           {announcement.text}
         </div>
       )}
+      <PositionBadge position={position} />
       {clock && !sharesQrCorner && <div className={`tv-corner tv-${overlay!.position}`}>{clock}</div>}
       {(qr || (clock && sharesQrCorner)) && (
         <div className="tv-corner tv-bottom-right">

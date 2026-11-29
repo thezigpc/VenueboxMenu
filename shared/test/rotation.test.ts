@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { initialRotation, nextItem, type Playlist, type PublicSlide, type ShowItem } from "../src/index.js";
+import { initialRotation, nextItem, stepSlide, type Playlist, type PublicSlide, type RotationState, type ShowItem } from "../src/index.js";
 
 const slide = (id: string, extra: Partial<PublicSlide> = {}): PublicSlide => ({
   id,
@@ -80,4 +80,43 @@ test("each slide's own duration is used", () => {
   const p: P = { slides: [slide("a", { durationSec: 30 })], timezone: "UTC", weather: null, defaultDurationSec: 10 };
   const r = nextItem(initialRotation(0), p, 0);
   assert.equal(r.item.durationMs, 30_000);
+});
+
+// Manual moves: the TV's remote, a keyboard, a tap.
+test("stepSlide: next and previous among the slides on now, wrapping", () => {
+  const now = Date.parse("2026-11-11T18:00:00Z"); // a Wednesday
+  const p = {
+    slides: [slide("a"), slide("brunch", { schedule: { days: [0], start: null, end: null } }), slide("b"), slide("c")],
+    timezone: "UTC",
+  };
+  let st: RotationState = initialRotation(now);
+  const go = (dir: 1 | -1) => {
+    const r = stepSlide(st, p, now, dir)!;
+    st = r.state;
+    return `${(r.item as { slide: PublicSlide }).slide.id} ${r.position.index}/${r.position.count}`;
+  };
+  // Nothing shown yet: next is the first, previous the last.
+  assert.equal(stepSlide(st, p, now, -1)?.position.index, 3);
+  assert.deepEqual([go(1), go(1), go(1), go(1)], ["a 1/3", "b 2/3", "c 3/3", "a 1/3"], "skips Sunday brunch, wraps");
+  assert.deepEqual([go(-1), go(-1), go(-1)], ["c 3/3", "b 2/3", "a 1/3"]);
+});
+
+test("stepSlide: from the weather, back is the slide before it; a manual move doesn't count toward the weather", () => {
+  const now = Date.parse("2026-11-11T18:00:00Z");
+  const p = { slides: [slide("a"), slide("b"), slide("c")], timezone: "UTC" };
+  const onWeather: RotationState = { lastSlideId: "b", lastIndex: 1, sinceWeather: 0, lastWeatherAt: now, lastKind: "weather" };
+  assert.equal((stepSlide(onWeather, p, now, -1)!.item as { slide: PublicSlide }).slide.id, "b");
+  assert.equal((stepSlide(onWeather, p, now, 1)!.item as { slide: PublicSlide }).slide.id, "c");
+  assert.equal(stepSlide({ ...onWeather, lastKind: "slide", sinceWeather: 2 }, p, now, 1)!.state.sinceWeather, 2);
+});
+
+test("stepSlide: the current slide was deleted; nothing on", () => {
+  const now = Date.parse("2026-11-11T18:00:00Z");
+  const p = { slides: [slide("a"), slide("c"), slide("d")], timezone: "UTC" }; // "b" (index 1) is gone
+  const st: RotationState = { lastSlideId: "b", lastIndex: 1, sinceWeather: 0, lastWeatherAt: now, lastKind: "slide" };
+  assert.equal((stepSlide(st, p, now, 1)!.item as { slide: PublicSlide }).slide.id, "c");
+  assert.equal((stepSlide(st, p, now, -1)!.item as { slide: PublicSlide }).slide.id, "a");
+  assert.equal(stepSlide(st, { slides: [], timezone: "UTC" }, now, 1), null);
+  const sundayOnly = { slides: [slide("brunch", { schedule: { days: [0], start: null, end: null } })], timezone: "UTC" };
+  assert.equal(stepSlide(st, sundayOnly, now, 1), null);
 });

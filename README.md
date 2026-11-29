@@ -29,6 +29,9 @@ game: no rooms or players).
   time zone and the server's clock. It moves below the announcement strip when one is up,
   stacks above the QR code if both are bottom-right, and drops the weather while the
   weather slide is on screen. The weather readout works with the weather slide off.
+- **Paging by hand:** the TV remote's arrows (or a keyboard) go to the next or previous slide;
+  on a touch screen, tap the right half for next and the left half for back (or swipe).
+  The slide's timer starts over, and "2 / 7" shows for a moment.
 - **TV robustness:** polls every 5 s (an unchanged playlist is answered with a 304).
   Keeps the last good playlist through outages, also across reloads (localStorage).
   Skips images that won't load and reloads itself when the server is updated.

@@ -13,7 +13,7 @@ expected "not pinned by digest" warning).
 
 ## `npx bargames check` (SDK 0.10.0 mock box with `--base /menu`, server on a spare port)
 ```
-menu@0.7.0 · level 1 · http://127.0.0.1:3116
+menu@0.8.0 · level 1 · http://127.0.0.1:3116
 ✓ health /health → 200
 ✓ /__bargames/venue.json returns the box's branding ("Menu (mock)")
 ✓ /__bargames/theme.css served
@@ -69,6 +69,35 @@ Checked by hand through the mock gateway (`--announce`). The mock lists the menu
 - Checked on `mock-box --base /menu`, with `show`, `position` and `adminUrl` patched into
   `venue.json`, since the mock can't set them. Every combination of
   everywhere/tvs/phones × top/bottom behaves as above. Standalone shows no link and no strip.
+
+## Paging the TV by remote, keyboard or touch (0.8.0)
+- Keys (TvPage `useManualMoves`):
+  - forward: ArrowRight, ArrowDown, PageDown, MediaTrackNext and Enter;
+  - back: ArrowLeft, ArrowUp, PageUp and MediaTrackPrevious;
+  - Escape (the remote's Back) does nothing.
+- They reach the page from:
+  - the Venuebox apps (the TVs page remote, the Android TV D-pad);
+  - screens plugged into the box (box 0.38.1 sends the remote's arrows, Select and Back);
+  - a keyboard.
+
+  AirPlay and Roku TVs' own remotes never reach the page.
+- Touch: a tap on the right half goes forward, the left half back. A sideways swipe of 60 px
+  or more is one move (swipe left goes forward). A drag that's neither does nothing, and
+  links and buttons keep working.
+  - A screen nobody touches never gets pointer events, so there's no touch check.
+  - The TV page has `touch-action: none`.
+- A manual move restarts that slide's timer. Only slides on now are visited (schedule and
+  business hours), wrapping around; weather and "coming soon" are skipped
+  (`shared` `stepSlide`). It doesn't count toward "weather every N slides".
+- "2 / 7" shows bottom centre for 2.5 s after a move.
+- The admin's live preview ignores keys and clicks.
+- Tests: `stepSlide` in `shared/test/rotation.test.ts`. By hand on `mock-box --base /menu`
+  with four slides, one not on today:
+  - every key in both directions, wrapping and skipping;
+  - the badge;
+  - the timer restart (still on the slide 6 s after a move, moved on after its 8 s);
+  - taps on each half, swipes both ways, a small drag (nothing), a mouse click;
+  - the preview staying inert.
 
 ## Business hours (SDK 0.24.0, box 0.35.0)
 - Each slide can have a business-hours rule, set in its Schedule panel. It's off by default
@@ -186,7 +215,7 @@ They also run it against a fake box core. The venue's location, zone and units b
 defaults, and the admin's own choices override them.
 
 ## Image
-- `ghcr.io/thezigpc/menu:<version>` (0.7.0 is on SDK 0.24.1, kit 0.10.6), published by `.github/workflows/publish-image.yml`
+- `ghcr.io/thezigpc/menu:<version>` (0.8.0 is on SDK 0.24.1, kit 0.10.6), published by `.github/workflows/publish-image.yml`
   (copied unchanged from the snippet).
 - Repo: https://github.com/thezigpc/VenueboxMenu (public). The package is public too; an
   anonymous pull of 0.1.0 returned 200. The workflow's build on GitHub is the

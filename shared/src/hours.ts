@@ -6,6 +6,9 @@
 // (standalone, an older box, or the venue hasn't set them) every rule is ignored, so the
 // menu runs exactly as it did before.
 
+import { describeSchedule } from "./schedule.js";
+import type { Schedule } from "./types.js";
+
 export type HoursRule = { show: "open" } | { show: "closed" } | { show: "closing"; minutes: number };
 
 /** The box's answer, as the playlist carries it (only when known). ISO times. */
@@ -20,9 +23,6 @@ export interface HoursState {
 
 export const CLOSING_MINUTES = [5, 240] as const;
 export const DEFAULT_CLOSING_MINUTES = 30;
-
-import { describeSchedule } from "./schedule.js";
-import type { Schedule } from "./types.js";
 
 type Result<T> = { ok: true; value: T } | { ok: false; error: string };
 
