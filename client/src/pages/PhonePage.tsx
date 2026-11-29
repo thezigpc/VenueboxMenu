@@ -3,7 +3,7 @@
 
 import { BackToGames, useGameName, VenueAnnouncement } from "@bargames/gamekit/client";
 import { basePath, bgUrl, isOnBox } from "@bargames/sdk/client";
-import { activeSlides, describeSchedule, DEFAULT_NAME, type PublicSlide } from "@menu/shared";
+import { activeSlides, describeWhen, DEFAULT_NAME, type PublicSlide } from "@menu/shared";
 import { useNow, usePlaylist } from "../usePlaylist";
 import { useVenue } from "../useVenue";
 import { WeatherCard } from "../Weather";
@@ -52,7 +52,7 @@ export function PhonePage() {
             <h2>Later</h2>
             {later.map((s) => (
               <figure key={s.id} className="ph-later">
-                <figcaption>{describeSchedule(s.schedule)}</figcaption>
+                <figcaption>{describeWhen(s.schedule, s.hours)}</figcaption>
                 <SlideImage slide={s} />
               </figure>
             ))}

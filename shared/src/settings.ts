@@ -1,5 +1,6 @@
 // Settings defaults and validation (the server checks every save with these).
 
+import { normalizeHoursRule } from "./hours.js";
 import { isValidTimeZone, normalizeSchedule } from "./schedule.js";
 import type { Corner, Location, Settings, Slide, Transition } from "./types.js";
 
@@ -154,7 +155,7 @@ export function settingsFromStored(raw: unknown): Settings {
   return structuredClone(DEFAULT_SETTINGS);
 }
 
-export type SlidePatch = Partial<Pick<Slide, "title" | "hidden" | "durationSec" | "schedule" | "transition">>;
+export type SlidePatch = Partial<Pick<Slide, "title" | "hidden" | "durationSec" | "schedule" | "transition" | "hours">>;
 
 /** Validates an admin's edit to one slide. */
 export function normalizeSlidePatch(patch: unknown): Result<SlidePatch> {
@@ -185,6 +186,11 @@ export function normalizeSlidePatch(patch: unknown): Result<SlidePatch> {
     const r = normalizeSchedule(p.schedule);
     if (!r.ok) return r;
     out.schedule = r.value;
+  }
+  if ("hours" in p) {
+    const r = normalizeHoursRule(p.hours);
+    if (!r.ok) return r;
+    out.hours = r.value;
   }
   return { ok: true, value: out };
 }

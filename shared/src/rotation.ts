@@ -1,6 +1,7 @@
 // What the TV shows next: the slides that are on right now, in order, with the weather
 // slipped in every N minutes or every N slides. Pure, so it's tested without a browser.
 
+import { hoursAllow } from "./hours.js";
 import { isScheduledNow } from "./schedule.js";
 import type { Playlist, PublicSlide } from "./types.js";
 
@@ -25,16 +26,22 @@ export function initialRotation(now: number): RotationState {
   return { lastSlideId: null, lastIndex: -1, sinceWeather: 0, lastWeatherAt: now, lastKind: null };
 }
 
-/** The slides that are on at `now` (schedules in the playlist's time zone). */
-export function activeSlides(playlist: Pick<Playlist, "slides" | "timezone">, now: number): PublicSlide[] {
-  return playlist.slides.filter((s) => isScheduledNow(s.schedule, now, playlist.timezone));
+/** What decides which slides are on: the slides, the time zone and (optionally) the venue's hours. */
+type OnInputs = Pick<Playlist, "slides" | "timezone"> & Partial<Pick<Playlist, "hours">>;
+
+/**
+ * The slides that are on at `now`: their schedule (in the playlist's time zone) and their
+ * business-hours rule both allow it. Hours not known: the rule is ignored.
+ */
+export function activeSlides(playlist: OnInputs, now: number): PublicSlide[] {
+  return playlist.slides.filter((s) => isScheduledNow(s.schedule, now, playlist.timezone) && hoursAllow(s.hours, playlist.hours, now));
 }
 
 const MIN_MS = 2_000;
 
 export function nextItem(
   state: RotationState,
-  playlist: Pick<Playlist, "slides" | "timezone" | "weather" | "defaultDurationSec">,
+  playlist: OnInputs & Pick<Playlist, "weather" | "defaultDurationSec">,
   now: number,
 ): { item: ShowItem; state: RotationState } {
   const w = playlist.weather;

@@ -1,6 +1,6 @@
 # Bar Games integration: Menu (app)
 
-**Level 1, `kind: "app"`, SDK 0.16.0, game kit 0.10.6.** An app (formerly "display module") has no rooms, players, events or
+**Level 1, `kind: "app"`, SDK 0.24.1, game kit 0.10.6.** An app (formerly "display module") has no rooms, players, events or
 commands. What it takes from the box is the venue's name, theme, location, time zone,
 units, games-list address and announcement.
 
@@ -13,7 +13,7 @@ expected "not pinned by digest" warning).
 
 ## `npx bargames check` (SDK 0.10.0 mock box with `--base /menu`, server on a spare port)
 ```
-menu@0.6.4 · level 1 · http://127.0.0.1:3116
+menu@0.7.0 · level 1 · http://127.0.0.1:3116
 ✓ health /health → 200
 ✓ /__bargames/venue.json returns the box's branding ("Menu (mock)")
 ✓ /__bargames/theme.css served
@@ -69,6 +69,28 @@ Checked by hand through the mock gateway (`--announce`). The mock lists the menu
 - Checked on `mock-box --base /menu`, with `show`, `position` and `adminUrl` patched into
   `venue.json`, since the mock can't set them. Every combination of
   everywhere/tvs/phones × top/bottom behaves as above. Standalone shows no link and no strip.
+
+## Business hours (SDK 0.24.0, box 0.35.0)
+- Each slide can have a business-hours rule, set in its Schedule panel. It's off by default
+  ("Any time"):
+  - only while the venue is open;
+  - only while it's closed ("See you tomorrow");
+  - only in the last N minutes before closing (5–240; a last-call slide).
+- The rule combines with the slide's day and time schedule.
+- The server asks `bg.venueOpen()` and puts `{ known, open, opensAt?, closesAt? }` in the
+  playlist, only when known. `shared/src/hours.ts` decides moment by moment from that
+  snapshot, so a TV flips at the right second between polls, and the TV, phone and admin agree.
+- Hours not known (standalone, an older box, hours not set, no time zone): the playlist has
+  `hours: null` and every rule is ignored, so the menu behaves exactly as before.
+- The admin's Schedule panel shows what the box says ("open now, closing at 2:00 AM") or why
+  the rule has no effect yet. Off a box the section is hidden unless a slide already has a rule.
+- Not `openHoursOnly`: the menu should keep running when the venue is closed.
+- Tests:
+  - `shared/test/hours.test.ts`;
+  - the business-hours cases in `server/test/bargames.test.ts` (an older box, hours not set,
+    hours set compared with the SDK's own `venueOpen`) and `api.test.ts` (standalone).
+  - By hand on `mock-box --base /menu` with `/__bargames/dev/hours?state=none|closes&in=20|open|closed`:
+    the playlist and the TV showed exactly the right slides in each state.
 
 ## On-screen keyboard (kit 0.10.6, the box's touch screens)
 - `<OnScreenKeyboard />` is mounted once in `client/src/main.tsx`; only the admin has fields.
@@ -164,7 +186,7 @@ They also run it against a fake box core. The venue's location, zone and units b
 defaults, and the admin's own choices override them.
 
 ## Image
-- `ghcr.io/thezigpc/menu:<version>` (0.6.4 is on SDK 0.16.0, kit 0.10.6), published by `.github/workflows/publish-image.yml`
+- `ghcr.io/thezigpc/menu:<version>` (0.7.0 is on SDK 0.24.1, kit 0.10.6), published by `.github/workflows/publish-image.yml`
   (copied unchanged from the snippet).
 - Repo: https://github.com/thezigpc/VenueboxMenu (public). The package is public too; an
   anonymous pull of 0.1.0 returned 200. The workflow's build on GitHub is the

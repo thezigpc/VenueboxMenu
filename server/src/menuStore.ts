@@ -40,7 +40,7 @@ function slidesFromStored(raw: unknown): Slide[] {
   const out: Slide[] = [];
   for (const s of (raw as { slides: unknown[] }).slides) {
     if (!isSlide(s)) continue;
-    const patch = normalizeSlidePatch({ title: s.title ?? "", hidden: !!s.hidden, durationSec: s.durationSec ?? null, schedule: s.schedule ?? null, transition: s.transition ?? null });
+    const patch = normalizeSlidePatch({ title: s.title ?? "", hidden: !!s.hidden, durationSec: s.durationSec ?? null, schedule: s.schedule ?? null, transition: s.transition ?? null, hours: s.hours ?? null });
     if (!patch.ok) continue;
     out.push({
       id: s.id,
@@ -52,6 +52,7 @@ function slidesFromStored(raw: unknown): Slide[] {
       durationSec: patch.value.durationSec ?? null,
       schedule: patch.value.schedule ?? null,
       transition: patch.value.transition ?? null,
+      hours: patch.value.hours ?? null,
       createdAt: typeof s.createdAt === "string" ? s.createdAt : new Date(0).toISOString(),
     });
   }
@@ -134,6 +135,7 @@ export class MenuStore {
         durationSec: null,
         schedule: null,
         transition: null,
+        hours: null,
         createdAt: new Date().toISOString(),
       };
       this.slides = [...this.slides, slide];

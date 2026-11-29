@@ -5,7 +5,8 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import type { AdminState, Playlist } from "@menu/shared";
-import { startApp, type TestApp } from "./helpers.js";
+import { venueOpen } from "@bargames/sdk";
+import { makeImage, startApp, type TestApp } from "./helpers.js";
 
 const TOKEN = "test-token";
 /** What the box's gateway adds for a browser signed in to the box admin. */
@@ -51,8 +52,8 @@ describe("standalone", () => {
   });
 });
 
-/** A fake box core serving a venue with a location, time zone and units. */
-async function fakeCore(): Promise<{ url: string; close: () => Promise<void> }> {
+/** A fake box core serving a venue with a location, time zone and units (plus `extra` venue fields). */
+async function fakeCore(extra: Record<string, unknown> = {}): Promise<{ url: string; close: () => Promise<void> }> {
   const srv = http.createServer((req, res) => {
     if (req.headers.authorization !== `Bearer ${TOKEN}`) return void res.writeHead(401).end();
     if (req.url === "/internal/venue") {
@@ -68,6 +69,7 @@ async function fakeCore(): Promise<{ url: string; close: () => Promise<void> }> 
             location: { latitude: 47.6062, longitude: -122.3321, label: "Seattle, WA" },
             timezone: "America/Los_Angeles",
             units: "metric",
+            ...extra,
           },
           game: { id: "menu", displayName: "Menu at Test Bar", theme },
           standalone: false,
@@ -175,5 +177,60 @@ describe("on a box", () => {
     assert.equal(p.timezone, "America/Denver");
     assert.equal(p.weather?.data.label, "Denver");
     assert.equal(p.weather?.data.units, "imperial");
+  });
+});
+
+// SDK 0.24.0 business hours: the playlist carries them only when known, and the admin says why not.
+describe("business hours", () => {
+  const ALL_DAY = { open: "00:00", close: "00:00" };
+  const HOURS = { sun: ALL_DAY, mon: ALL_DAY, tue: ALL_DAY, wed: ALL_DAY, thu: ALL_DAY, fri: ALL_DAY, sat: ALL_DAY };
+
+  async function withCore(extra: Record<string, unknown>, fn: (t: TestApp) => Promise<void>) {
+    const core = await fakeCore(extra);
+    const t = await startApp({ coreUrl: core.url, token: TOKEN });
+    try {
+      await fn(t);
+    } finally {
+      await t.stop();
+      await core.close();
+    }
+  }
+  const staffToken = async (t: TestApp) =>
+    ((await (await fetch(t.url + "/api/admin/trusted", { method: "POST", headers: STAFF })).json()) as { token: string }).token;
+
+  test("an older box (no hours): rules are ignored, the admin says why", async () => {
+    await withCore({}, async (t) => {
+      const p = (await (await t.get("/api/playlist")).json()) as Playlist;
+      assert.equal(p.hours, null);
+      const st = (await (await t.get("/api/admin/state", await staffToken(t))).json()) as AdminState;
+      assert.deepEqual(st.hours, { known: false, open: false, why: "unsupported" });
+    });
+  });
+
+  test("hours not set yet: still ignored, why is not-set", async () => {
+    await withCore({ hoursSupported: true }, async (t) => {
+      assert.equal(((await (await t.get("/api/playlist")).json()) as Playlist).hours, null);
+      const st = (await (await t.get("/api/admin/state", await staffToken(t))).json()) as AdminState;
+      assert.equal(st.hours?.known, false);
+      assert.equal(st.hours?.why, "not-set");
+    });
+  });
+
+  test("hours set: the playlist carries the box's answer and each slide's rule", async () => {
+    const venue = { hoursSupported: true, hours: HOURS, timezone: "America/Los_Angeles" };
+    await withCore(venue, async (t) => {
+      const token = await staffToken(t);
+      const up = (await (await t.upload(await makeImage(800, 450), "last-call.jpg", token)).json()) as { value: { id: string } };
+      assert.equal((await t.send("PATCH", `/api/admin/slides/${up.value.id}`, { hours: { show: "closing", minutes: 30 } }, token)).status, 200);
+      const p = (await (await t.get("/api/playlist")).json()) as Playlist;
+      const expected = venueOpen(venue, Date.now());
+      assert.equal(p.hours?.known, true);
+      assert.equal(p.hours?.open, expected.open);
+      assert.equal(p.hours?.closesAt, expected.closesAt);
+      assert.deepEqual(p.slides.find((s) => s.id === up.value.id)?.hours, { show: "closing", minutes: 30 });
+      const st = (await (await t.get("/api/admin/state", token)).json()) as AdminState;
+      assert.equal(st.hours?.known, true);
+      assert.equal(st.hours?.why, undefined);
+    });
   });
 });

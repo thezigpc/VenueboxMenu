@@ -3,7 +3,22 @@
 
 import { useEffect, useRef, useState, type DragEvent } from "react";
 import { bgUrl } from "@bargames/sdk/client";
-import { DAY_SHORT, describeSchedule, isScheduledNow, LIMITS, TRANSITIONS, type AdminState, type Schedule, type Slide, type Transition, type Weekday } from "@menu/shared";
+import {
+  CLOSING_MINUTES,
+  DAY_SHORT,
+  DEFAULT_CLOSING_MINUTES,
+  describeWhen,
+  hoursAllow,
+  isScheduledNow,
+  LIMITS,
+  TRANSITIONS,
+  type AdminState,
+  type HoursRule,
+  type Schedule,
+  type Slide,
+  type Transition,
+  type Weekday,
+} from "@menu/shared";
 import { api } from "../api";
 
 type Act = (fn: () => Promise<unknown>, ok?: string) => Promise<boolean>;
@@ -127,13 +142,65 @@ function TimeSelect({ value, onChange, label }: { value: string; onChange: (v: s
   );
 }
 
-function ScheduleEditor({ initial, onSave, onCancel }: { initial: Schedule | null; onSave: (s: Schedule | null) => void; onCancel: () => void }) {
-  const [days, setDays] = useState<Set<Weekday>>(new Set(initial?.days ?? [1, 2, 3, 4, 5]));
-  const [allDay, setAllDay] = useState(!initial?.start);
+type Hours = AdminState["hours"];
+
+/** "2:00 AM" in the venue's zone. */
+const clock = (iso: string | undefined, timezone: string) => {
+  if (!iso) return "";
+  try {
+    return new Date(iso).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: timezone });
+  } catch {
+    return new Date(iso).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+  }
+};
+
+/** What the box says about its hours right now, for staff choosing a rule. */
+function hoursNote(hours: Hours, onBox: boolean, timezone: string): string {
+  if (!onBox) return "Not on a Bar Games box, so this has no effect here.";
+  if (!hours) return "Couldn't ask the box for its hours just now; until it answers, this has no effect.";
+  if (hours.known) {
+    return hours.open
+      ? `The venue is open now${hours.closesAt ? `, closing at ${clock(hours.closesAt, timezone)}` : ""}.`
+      : `The venue is closed now${hours.opensAt ? `, opening at ${clock(hours.opensAt, timezone)}` : ""}.`;
+  }
+  if (hours.why === "no-timezone") return "The box has no time zone for the venue yet, so its hours can't be used: this has no effect until it does.";
+  if (hours.why === "unsupported") return "This box doesn't keep business hours (it needs box 0.35.0 or newer), so this has no effect.";
+  return "The venue hasn't set its business hours yet (box admin → Venue → Business hours). Until it does, this has no effect.";
+}
+
+function ScheduleEditor({
+  initial,
+  initialHours,
+  hours,
+  onBox,
+  timezone,
+  onSave,
+  onCancel,
+}: {
+  initial: Schedule | null;
+  initialHours: HoursRule | null;
+  hours: Hours;
+  onBox: boolean;
+  timezone: string;
+  onSave: (s: Schedule | null, h: HoursRule | null) => void;
+  onCancel: () => void;
+}) {
+  // A slide tied only to the hours has no day schedule: show it as every day, all day.
+  const everyDay = !initial && !!initialHours;
+  const [days, setDays] = useState<Set<Weekday>>(new Set(initial?.days ?? (everyDay ? [0, 1, 2, 3, 4, 5, 6] : [1, 2, 3, 4, 5])));
+  const [allDay, setAllDay] = useState(everyDay || !initial?.start);
   const [start, setStart] = useState(initial?.start ?? "16:00");
   const [end, setEnd] = useState(initial?.end ?? "18:00");
+  const [rule, setRule] = useState<"" | HoursRule["show"]>(initialHours?.show ?? "");
+  const [minutes, setMinutes] = useState(String(initialHours?.show === "closing" ? initialHours.minutes : DEFAULT_CLOSING_MINUTES));
   const draft: Schedule = { days: [...days].sort(), start: allDay ? null : start, end: allDay ? null : end };
-  const valid = days.size > 0 && (allDay || (start && end && start !== end));
+  // Every day, all day is no schedule at all.
+  const schedule: Schedule | null = allDay && days.size === 7 ? null : draft;
+  const mins = Number(minutes);
+  const minutesOk = rule !== "closing" || (Number.isInteger(mins) && mins >= CLOSING_MINUTES[0] && mins <= CLOSING_MINUTES[1]);
+  const hoursRule: HoursRule | null = rule === "" ? null : rule === "closing" ? { show: "closing", minutes: mins } : { show: rule };
+  const showHours = onBox || !!initialHours;
+  const valid = days.size > 0 && (allDay || (start && end && start !== end)) && minutesOk;
 
   return (
     <div className="ad-sched">
@@ -168,12 +235,46 @@ function ScheduleEditor({ initial, onSave, onCancel }: { initial: Schedule | nul
           </div>
         </div>
       )}
-      <p className="muted small">{valid ? `Shows ${describeSchedule(draft)}${!allDay && end < start ? " (into the next morning)" : ""}.` : "Pick at least one day and two different times."}</p>
+      {showHours && (
+        <div className="ad-hours">
+          <label className="ad-inline">
+            Business hours
+            <select aria-label="Business hours" value={rule} onChange={(e) => setRule(e.target.value as typeof rule)}>
+              <option value="">Any time</option>
+              <option value="open">Only while the venue is open</option>
+              <option value="closing">Only in the last minutes before closing</option>
+              <option value="closed">Only while the venue is closed</option>
+            </select>
+          </label>
+          {rule === "closing" && (
+            <label className="ad-inline">
+              <input
+                type="text"
+                inputMode="numeric"
+                maxLength={3}
+                className="ad-num"
+                value={minutes}
+                onChange={(e) => setMinutes(e.target.value.replace(/\D/g, ""))}
+                aria-label="Minutes before closing"
+              />{" "}
+              minutes before closing (last call)
+            </label>
+          )}
+          {rule !== "" && <p className="muted small">{hoursNote(hours, onBox, timezone)}</p>}
+        </div>
+      )}
+      <p className="muted small">
+        {!minutesOk
+          ? `Before closing: ${CLOSING_MINUTES[0]}–${CLOSING_MINUTES[1]} minutes.`
+          : valid
+            ? `Shows ${describeWhen(schedule, hoursRule).replace(/^(Always|While|Last|Every)\b/, (w) => w.toLowerCase())}${!allDay && end < start ? " (into the next morning)" : ""}.`
+            : "Pick at least one day and two different times."}
+      </p>
       <div className="ad-row">
-        <button className="primary" disabled={!valid} onClick={() => onSave(draft)}>
+        <button className="primary" disabled={!valid} onClick={() => onSave(schedule, hoursRule)}>
           Save schedule
         </button>
-        {initial && <button onClick={() => onSave(null)}>Always show</button>}
+        {(initial || initialHours) && <button onClick={() => onSave(null, null)}>Always show</button>}
         <button className="link" onClick={onCancel}>
           Cancel
         </button>
@@ -189,6 +290,8 @@ function SlideRow({
   defaultDuration,
   defaultTransition,
   timezone,
+  hours,
+  onBox,
   act,
   move,
   drag,
@@ -199,6 +302,8 @@ function SlideRow({
   defaultDuration: number;
   defaultTransition: Transition;
   timezone: string;
+  hours: Hours;
+  onBox: boolean;
   act: Act;
   move: (from: number, to: number) => void;
   drag: { onStart: () => void; onOver: () => void; onEnd: () => void; over: boolean };
@@ -210,7 +315,8 @@ function SlideRow({
   useEffect(() => setDuration(slide.durationSec ? String(slide.durationSec) : ""), [slide.durationSec]);
 
   const update = (patch: Partial<Slide>, ok?: string) => act(() => api.updateSlide(slide.id, patch), ok);
-  const onNow = !slide.hidden && isScheduledNow(slide.schedule, Date.now(), timezone);
+  const now = Date.now();
+  const onNow = !slide.hidden && isScheduledNow(slide.schedule, now, timezone) && hoursAllow(slide.hours, hours, now);
 
   const saveDuration = () => {
     const v = duration.trim() === "" ? null : Number(duration);
@@ -267,7 +373,7 @@ function SlideRow({
         </form>
         <div className="ad-chips">
           {slide.hidden ? <span className="chip">Hidden</span> : onNow ? <span className="chip is-on">On now</span> : <span className="chip">Not on now</span>}
-          <span className="chip">{describeSchedule(slide.schedule)}</span>
+          <span className="chip">{describeWhen(slide.schedule, slide.hours)}</span>
           <span className="chip muted">
             {slide.width}×{slide.height}
           </span>
@@ -327,10 +433,14 @@ function SlideRow({
         {editing && (
           <ScheduleEditor
             initial={slide.schedule}
+            initialHours={slide.hours}
+            hours={hours}
+            onBox={onBox}
+            timezone={timezone}
             onCancel={() => setEditing(false)}
-            onSave={(schedule) => {
+            onSave={(schedule, h) => {
               setEditing(false);
-              void update({ schedule }, "Schedule saved.");
+              void update({ schedule, hours: h }, "Schedule saved.");
             }}
           />
         )}
@@ -379,6 +489,8 @@ export function SlidesPanel({ state, act, setNotice, reload }: { state: AdminSta
                 defaultDuration={state.settings.defaultDurationSec}
                 defaultTransition={state.settings.transition}
                 timezone={state.effective.timezone}
+                hours={state.hours}
+                onBox={state.venue !== null}
                 act={act}
                 move={move}
                 drag={{

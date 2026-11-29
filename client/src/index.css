@@ -609,6 +609,12 @@ form.ad-inline {
   align-items: center;
   gap: 6px;
 }
+.ad-hours {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 6px 0;
+}
 .ad-time {
   display: inline-flex;
   gap: 4px;

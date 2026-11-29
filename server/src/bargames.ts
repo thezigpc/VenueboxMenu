@@ -7,7 +7,7 @@
 // name, colors, location, time zone and units, plus an empty status for the box.
 
 import { createBarGames, type BarGames } from "@bargames/sdk/server";
-import type { Location, Units } from "@menu/shared";
+import type { AdminState, HoursState, Location, Units } from "@menu/shared";
 import { log } from "@bargames/gamekit/server";
 
 export function makeBarGames(opts: { coreUrl?: string; token?: string; defaultName: string }): BarGames {
@@ -45,4 +45,33 @@ export async function venueFacts(bg: BarGames): Promise<VenueFacts | null> {
     log.warn("bargames", "venue context unavailable", { err: String(err) });
     return null;
   }
+}
+
+/**
+ * The venue's business hours now (SDK 0.24.0, box 0.35.0+), for slides tied to them. null
+ * standalone or when the box can't be asked. `known: false` (with `why`) when the box doesn't
+ * keep hours or the venue hasn't set them: the playlist then leaves hours out, so every
+ * slide's hours rule is ignored and the menu runs as before.
+ */
+export async function venueHours(bg: BarGames): Promise<AdminState["hours"]> {
+  if (!bg.connected) return null;
+  try {
+    const h = await bg.venueOpen();
+    return {
+      known: h.known,
+      open: h.open,
+      ...(h.opensAt ? { opensAt: h.opensAt } : {}),
+      ...(h.closesAt ? { closesAt: h.closesAt } : {}),
+      ...(h.why ? { why: h.why } : {}),
+    };
+  } catch (err) {
+    log.warn("bargames", "business hours unavailable", { err: String(err) });
+    return null;
+  }
+}
+
+/** What the playlist carries: the hours only when they're known. */
+export function playlistHours(h: AdminState["hours"]): HoursState | null {
+  if (!h?.known) return null;
+  return { known: true, open: h.open, ...(h.opensAt ? { opensAt: h.opensAt } : {}), ...(h.closesAt ? { closesAt: h.closesAt } : {}) };
 }

@@ -8,7 +8,7 @@ import express, { type Request, type Response } from "express";
 import type { BarGames } from "@bargames/sdk/server";
 import { adminRouter, createAdminAuth, createJsonStore, log, serveSpa, type AdminAuth } from "@bargames/gamekit/server";
 import { DEFAULT_NAME, type AdminState, type Location, type Playlist, type Units } from "@menu/shared";
-import { venueFacts, type VenueFacts } from "./bargames.js";
+import { playlistHours, venueFacts, venueHours, type VenueFacts } from "./bargames.js";
 import { MAX_HEIGHT, MAX_UPLOAD_MB, MAX_WIDTH } from "./images.js";
 import { MAX_SLIDES, MenuStore } from "./menuStore.js";
 import { geocode, WeatherService, type WeatherQuery } from "./weather.js";
@@ -107,10 +107,12 @@ export async function createApp(o: AppOptions): Promise<MenuApp> {
           durationSec: sl.durationSec ?? s.defaultDurationSec,
           schedule: sl.schedule,
           transition: sl.transition ?? s.transition,
+          hours: sl.hours,
         })),
       defaultDurationSec: s.defaultDurationSec,
       transition: s.transition,
       timezone,
+      hours: playlistHours(await venueHours(bg)),
       overlay: o.time || o.date || overlayWeather ? { time: o.time, date: o.date, position: o.position, hour24: o.hour24, weather: overlayWeather } : null,
       weather: data && s.weather.enabled
         ? { mode: s.weather.mode, every: s.weather.every, durationSec: s.weather.durationSec, forecast: s.weather.forecast, data }
@@ -184,6 +186,7 @@ export async function createApp(o: AppOptions): Promise<MenuApp> {
         venue: venue ? { location: venue.location, timezone: venue.timezone, units: venue.units } : null,
         effective: { timezone: eff.explicitTz || data?.timezone || serverTimeZone(), units: eff.units, location: eff.location },
         weatherStatus: wanted ? weather.status(eff.query) : { ok: false, message: "Weather is off.", fetchedAt: null },
+        hours: await venueHours(bg),
         limits: { maxUploadMb: MAX_UPLOAD_MB, maxSlides: MAX_SLIDES, maxWidth: MAX_WIDTH, maxHeight: MAX_HEIGHT },
       };
       res.json(body);

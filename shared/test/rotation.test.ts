@@ -11,6 +11,7 @@ const slide = (id: string, extra: Partial<PublicSlide> = {}): PublicSlide => ({
   durationSec: 10,
   schedule: null,
   transition: "crossfade",
+  hours: null,
   ...extra,
 });
 

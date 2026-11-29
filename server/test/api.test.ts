@@ -204,3 +204,34 @@ test("ADMIN_PASSWORD closes the setup screen", async () => {
     await t.stop();
   }
 });
+
+// SDK 0.24.0 business hours, standalone: a rule saves and reloads, the playlist has no hours,
+// so every rule is ignored and the slide shows as before.
+describe("business-hours rules standalone", () => {
+  let t: TestApp;
+  let token: string;
+  before(async () => {
+    t = await startApp();
+    token = await t.login();
+  });
+  after(() => t.stop());
+
+  test("a rule saves, bad ones are refused, the playlist carries no hours", async () => {
+    const up = (await (await t.upload(await makeImage(800, 450), "last-call.jpg", token)).json()) as { value: Slide };
+    assert.equal(up.value.hours, null, "off by default");
+    const id = up.value.id;
+    assert.equal((await t.send("PATCH", `/api/admin/slides/${id}`, { hours: { show: "closing", minutes: 2 } }, token)).status, 400);
+    assert.equal((await t.send("PATCH", `/api/admin/slides/${id}`, { hours: { show: "sometimes" } }, token)).status, 400);
+    assert.equal((await t.send("PATCH", `/api/admin/slides/${id}`, { hours: { show: "closing", minutes: 45 } }, token)).status, 200);
+    const p = (await (await t.get("/api/playlist")).json()) as Playlist;
+    assert.equal(p.hours, null);
+    assert.deepEqual(p.slides.find((s) => s.id === id)?.hours, { show: "closing", minutes: 45 });
+    const st = (await (await t.get("/api/admin/state", token)).json()) as AdminState;
+    assert.equal(st.hours, null);
+    // Survives a restart (slides.json round trip).
+    await t.menu.store.init();
+    assert.deepEqual(t.menu.store.getSlides().find((s) => s.id === id)?.hours, { show: "closing", minutes: 45 });
+    assert.equal((await t.send("PATCH", `/api/admin/slides/${id}`, { hours: null }, token)).status, 200);
+    assert.equal(t.menu.store.getSlides().find((s) => s.id === id)?.hours, null);
+  });
+});

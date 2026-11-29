@@ -1,5 +1,7 @@
 // Data shapes shared by the server, the TV view, the phone view and the admin page.
 
+import type { HoursRule, HoursState } from "./hours.js";
+
 /** 0 = Sunday … 6 = Saturday (Date#getDay order). */
 export type Weekday = 0 | 1 | 2 | 3 | 4 | 5 | 6;
 
@@ -32,6 +34,8 @@ export interface Slide {
   schedule: Schedule | null;
   /** null = the default transition from settings. */
   transition: Transition | null;
+  /** SDK 0.24.0 business hours: null = any time (the default). Combines with `schedule`. */
+  hours: HoursRule | null;
   createdAt: string;
 }
 
@@ -136,6 +140,8 @@ export interface Playlist {
     forecast: WeatherSettings["forecast"];
     data: Weather;
   } | null;
+  /** The venue's business hours right now (box 0.35.0+); null when not known: rules are ignored. */
+  hours: HoursState | null;
   /** The TV's corner readout; null when it's off. */
   overlay: (Omit<OverlaySettings, "weather"> & { weather: { now: WeatherNow; units: Units } | null }) | null;
   serverTime: number;
@@ -152,6 +158,7 @@ export interface PublicSlide {
   schedule: Schedule | null;
   /** Resolved: the slide's own, or the default. */
   transition: Transition;
+  hours: HoursRule | null;
 }
 
 /** GET /api/admin/state */
@@ -162,5 +169,7 @@ export interface AdminState {
   venue: { location: Location | null; timezone: string | null; units: Units | null } | null;
   effective: { timezone: string; units: Units; location: Location | null };
   weatherStatus: { ok: boolean; message: string; fetchedAt: string | null };
+  /** The box's business hours now; null standalone. `why` when not known. */
+  hours: (HoursState & { why?: "not-set" | "no-timezone" | "unsupported" }) | null;
   limits: { maxUploadMb: number; maxSlides: number; maxWidth: number; maxHeight: number };
 }

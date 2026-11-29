@@ -16,6 +16,8 @@ game: no rooms or players).
   is stripped.
 - **Per slide:** order (drag or arrows), hide/show, seconds on screen, transition, and a
   schedule (days, plus an optional time window; overnight windows like 10 PM–2 AM work).
+  On a box with business hours set, also: only while open, only while closed, or only in the
+  last N minutes before closing (last call).
 - **Transitions:** crossfade, fade through black, slide in, zoom, or none. Set a default,
   and override it per slide if you want.
 - **Weather:** Open-Meteo (no API key), fetched by the server and cached for 15 minutes.
