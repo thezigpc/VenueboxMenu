@@ -1,22 +1,23 @@
 # Bar Games integration: Menu (app)
 
-**Level 1, `kind: "app"`, SDK 0.24.1, game kit 0.10.6.** An app (formerly "display module") has no rooms, players, events or
+**Level 1, `kind: "app"`, SDK 0.35.0, game kit 0.10.6.** An app (formerly "display module") has no rooms, players, events or
 commands. What it takes from the box is the venue's name, theme, location, time zone,
 units, games-list address and announcement.
 
 ## Manifest
 `bargames.json`: id `menu`, `kind: "app"`, port 3005, routes `/` (phone), `/tv`
-(TV), `/admin` (host), `network.internet: true` (Open-Meteo), `env.DATA_DIR=/data`,
+(TV), `/tv.json` (the TV as a scene), `/admin` (host), `network.internet: true` (Open-Meteo), `env.DATA_DIR=/data`,
 256m. `events` and `commands` are empty. `routing.basePath: true` (SDK 0.10.0: it runs under
 `https://<venue host>/menu/`). `npx bargames validate .` passes (with the
 expected "not pinned by digest" warning).
 
-## `npx bargames check` (SDK 0.10.0 mock box with `--base /menu`, server on a spare port)
+## `npx bargames check` (SDK 0.35.0 mock box with `--base /menu`, server on a spare port)
 ```
-menu@0.8.0 · level 1 · http://127.0.0.1:3116
+menu@0.9.0 · level 1 · http://127.0.0.1:3116
 ✓ health /health → 200
 ✓ /__bargames/venue.json returns the box's branding ("Menu (mock)")
 ✓ /__bargames/theme.css served
+✓ scene (routes.scene) /tv.json → a valid scene, with an ETag
 ✓ phone page (routes.player) / → 200
 ✓ TV view (routes.table) /tv → 200
 
@@ -69,6 +70,33 @@ Checked by hand through the mock gateway (`--announce`). The mock lists the menu
 - Checked on `mock-box --base /menu`, with `show`, `position` and `adminUrl` patched into
   `venue.json`, since the mock can't set them. Every combination of
   everywhere/tvs/phones × top/bottom behaves as above. Standalone shows no link and no strip.
+
+## Native scene (SDK 0.35.0, box 0.54.0: the Venuebox Roku app)
+- `GET /tv.json` (`routes.scene`) is what `/tv` shows now, as JSON the TV draws itself. No
+  sign-in, no redirect; every link in it is relative, so it works under `/menu/`. The menu is
+  the same on every TV, so `bg.screen(req)` isn't used.
+- `server/src/scene.ts` lays it out; `shared/src/loop.ts` writes the rotation out as a list to
+  loop, by running the same `nextItem` as `/tv`.
+- Pictures (`server/src/sceneImages.ts`): a slide that is already a plain PNG or JPEG within
+  1920x1080 and 1 MB goes out as it is. Others (WebP, heavy PNGs, progressive JPEGs) get a copy
+  in `DATA_DIR/scene/`, made in the background on a box. A slide whose picture isn't ready or
+  can't be read is left out. Weather icons are PNGs drawn from the same SVG as the pages'.
+- `bg.sceneChanged()`: while a TV draws the scene (asked in the last 2 minutes) the server
+  compares it every 5 s, and right after a staff edit, and tells the box when it differs. So
+  schedule and closing times, new weather and edits all count. Business hours can be up to
+  30 s late (the SDK's venue cache).
+- Different from `/tv`, because scenes v1 has no way to say it:
+  - no time in the corner readout (there's no clock item); the date and weather are there;
+  - one transition for all slides (fade or none), and no gradient behind the weather;
+  - at most 60 entries: with a long weather interval and a short menu the weather comes at a
+    slightly different interval, and with more than 60 slides on, only the first ones show;
+  - no logo on "Menu coming soon" (the venue's may be an SVG); no remote paging.
+- The box's TV app draws the staff announcement, so it isn't in the scene.
+- Off a box `/tv.json` answers too, but nothing asks for it, and no copies are made until
+  something does.
+- Tests: `shared/test/loop.test.ts`, `server/test/scene.test.ts`. By hand on
+  `mock-box --base /menu`: the scene preview beside `/tv`, an edit and a closing time both
+  reported to the box. Not tried on a real Roku.
 
 ## Paging the TV by remote, keyboard or touch (0.8.0)
 - Keys (TvPage `useManualMoves`):
@@ -192,7 +220,7 @@ Checked by hand through the mock gateway (`--announce`). The mock lists the menu
 
 ## Container
 - Writes only under `/data`: `admin.json`, `settings.json`, `slides.json`,
-  `slides/<id>.<ext>`.
+  `slides/<id>.<ext>`, `scene/<file>.<jpg|png>` (copies for scene TVs; safe to delete).
 - Multi-stage `Dockerfile`, `USER node`, `/data` chowned.
 - Tested on a Linux Docker host (2026-11-11, throwaway build, removed afterwards):
   - `docker build --platform linux/amd64 .` from the source tree, with no `node_modules`
@@ -215,7 +243,7 @@ They also run it against a fake box core. The venue's location, zone and units b
 defaults, and the admin's own choices override them.
 
 ## Image
-- `ghcr.io/thezigpc/menu:<version>` (0.8.0 is on SDK 0.24.1, kit 0.10.6), published by `.github/workflows/publish-image.yml`
+- `ghcr.io/thezigpc/menu:<version>` (0.9.0 is on SDK 0.35.0, kit 0.10.6), published by `.github/workflows/publish-image.yml`
   (copied unchanged from the snippet).
 - Repo: https://github.com/thezigpc/VenueboxMenu (public). The package is public too; an
   anonymous pull of 0.1.0 returned 200. The workflow's build on GitHub is the

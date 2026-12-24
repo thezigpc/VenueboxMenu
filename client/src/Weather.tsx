@@ -1,144 +1,15 @@
 // The weather: a full TV slide and a phone card. Icons are inline SVG (a cast TV renders
 // in a headless browser that may have no emoji font).
 
-import { describeWeather, type Weather, type WeatherIcon } from "@menu/shared";
-
-const SUN = "#f6c344";
-const CLOUD = "#d9dee6";
-const CLOUD_DARK = "#9aa5b4";
-const RAIN = "#5fa8f0";
-
-function Sun({ cx = 32, cy = 32, r = 11 }: { cx?: number; cy?: number; r?: number }) {
-  const rays = Array.from({ length: 8 }, (_, i) => {
-    const a = (i * Math.PI) / 4;
-    return (
-      <line
-        key={i}
-        x1={cx + Math.cos(a) * (r + 5)}
-        y1={cy + Math.sin(a) * (r + 5)}
-        x2={cx + Math.cos(a) * (r + 10)}
-        y2={cy + Math.sin(a) * (r + 10)}
-        stroke={SUN}
-        strokeWidth={3.5}
-        strokeLinecap="round"
-      />
-    );
-  });
-  return (
-    <g>
-      <circle cx={cx} cy={cy} r={r} fill={SUN} />
-      {rays}
-    </g>
-  );
-}
-
-function Moon({ cx = 30, cy = 30 }: { cx?: number; cy?: number }) {
-  return <path d={`M${cx + 8} ${cy - 16} A18 18 0 1 0 ${cx + 16} ${cy + 10} A14 14 0 0 1 ${cx + 8} ${cy - 16} Z`} fill="#e8e3c8" />;
-}
-
-const cloudPath = "M18 50 h30 a11 11 0 0 0 0 -22 a15 15 0 0 0 -28 -4 a10 10 0 0 0 -2 26 z";
-
-function Cloud({ dark = false, dy = 0 }: { dark?: boolean; dy?: number }) {
-  return <path d={cloudPath} transform={`translate(0 ${dy})`} fill={dark ? CLOUD_DARK : CLOUD} />;
-}
-
-function Drops({ snow = false, few = false }: { snow?: boolean; few?: boolean }) {
-  const xs = few ? [26, 40] : [22, 33, 44];
-  return (
-    <g>
-      {xs.map((x) =>
-        snow ? (
-          <circle key={x} cx={x} cy={56} r={3} fill="#ffffff" />
-        ) : (
-          <line key={x} x1={x} y1={52} x2={x - 3} y2={60} stroke={RAIN} strokeWidth={3.5} strokeLinecap="round" />
-        ),
-      )}
-    </g>
-  );
-}
+import { dayLabel, describeWeather, hourLabel, weatherIconBody, type Weather, type WeatherIcon } from "@menu/shared";
 
 export function WeatherIconSvg({ icon, isDay = true, size }: { icon: WeatherIcon; isDay?: boolean; size?: string }) {
-  let body;
-  switch (icon) {
-    case "clear":
-      body = isDay ? <Sun /> : <Moon />;
-      break;
-    case "partly":
-      body = (
-        <>
-          {isDay ? <Sun cx={24} cy={22} r={9} /> : <Moon cx={18} cy={16} />}
-          <Cloud dy={6} />
-        </>
-      );
-      break;
-    case "cloudy":
-      body = <Cloud dy={-2} />;
-      break;
-    case "fog":
-      body = (
-        <g stroke={CLOUD} strokeWidth={4} strokeLinecap="round">
-          <line x1={12} y1={24} x2={52} y2={24} />
-          <line x1={8} y1={34} x2={48} y2={34} />
-          <line x1={16} y1={44} x2={56} y2={44} />
-        </g>
-      );
-      break;
-    case "drizzle":
-      body = (
-        <>
-          <Cloud dy={-6} />
-          <Drops few />
-        </>
-      );
-      break;
-    case "rain":
-      body = (
-        <>
-          <Cloud dark dy={-6} />
-          <Drops />
-        </>
-      );
-      break;
-    case "snow":
-      body = (
-        <>
-          <Cloud dy={-6} />
-          <Drops snow />
-        </>
-      );
-      break;
-    case "storm":
-      body = (
-        <>
-          <Cloud dark dy={-8} />
-          <path d="M34 42 l-8 12 h7 l-4 10 l11 -14 h-7 l4 -8 z" fill={SUN} />
-        </>
-      );
-      break;
-  }
-  return (
-    <svg viewBox="0 0 64 64" width={size} height={size} aria-hidden="true" className="wx-icon">
-      {body}
-    </svg>
-  );
+  // Our own fixed markup (shared/src/weatherIcon.ts), also drawn as PNGs for scene TVs.
+  return <svg viewBox="0 0 64 64" width={size} height={size} aria-hidden="true" className="wx-icon" dangerouslySetInnerHTML={{ __html: weatherIconBody(icon, isDay) }} />;
 }
 
 const unit = (w: Weather) => (w.units === "imperial" ? "°F" : "°C");
 const windUnit = (w: Weather) => (w.units === "imperial" ? "mph" : "km/h");
-
-/** "5 PM" from "2026-11-11T17:00" (already in the venue's zone). */
-export function hourLabel(local: string): string {
-  const h = Number(local.slice(11, 13));
-  if (!Number.isFinite(h)) return local;
-  return `${h % 12 === 0 ? 12 : h % 12} ${h < 12 ? "AM" : "PM"}`;
-}
-
-/** "Thu" from "2026-11-12". */
-export function dayLabel(date: string, short = true): string {
-  const [y, m, d] = date.split("-").map(Number);
-  const day = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
-  return (short ? ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] : ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"])[day];
-}
 
 /** Full-screen TV weather (16:9). */
 export function WeatherSlide({ weather: w, forecast }: { weather: Weather; forecast: "hours" | "days" }) {

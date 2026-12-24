@@ -8,6 +8,7 @@
 
 import { createBarGames, type BarGames } from "@bargames/sdk/server";
 import type { AdminState, HoursState, Location, Units } from "@menu/shared";
+import type { SceneColors } from "./scene.js";
 import { log } from "@bargames/gamekit/server";
 
 export function makeBarGames(opts: { coreUrl?: string; token?: string; defaultName: string }): BarGames {
@@ -23,6 +24,10 @@ export interface VenueFacts {
   location: Location | null;
   timezone: string | null;
   units: Units | null;
+  /** The venue's colors with the app's accent (for the scene; pages use the theme CSS). */
+  colors: Partial<SceneColors> | null;
+  /** The venue's games page, for the TV's QR code. */
+  playUrl: string | null;
 }
 
 /** The venue's facts on a box; null standalone or when the box can't be reached. */
@@ -40,6 +45,8 @@ export async function venueFacts(bg: BarGames): Promise<VenueFacts | null> {
           : null,
       timezone: v.timezone || null,
       units: v.units === "imperial" || v.units === "metric" ? v.units : null,
+      colors: ctx.game.theme?.colors ?? null,
+      playUrl: v.playUrl || null,
     };
   } catch (err) {
     log.warn("bargames", "venue context unavailable", { err: String(err) });

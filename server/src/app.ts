@@ -5,12 +5,15 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import express, { type Request, type Response } from "express";
+import { sceneEtag, type SceneDocument } from "@bargames/sdk";
 import type { BarGames } from "@bargames/sdk/server";
 import { adminRouter, createAdminAuth, createJsonStore, log, serveSpa, type AdminAuth } from "@bargames/gamekit/server";
 import { DEFAULT_NAME, type AdminState, type Location, type Playlist, type Units } from "@menu/shared";
 import { playlistHours, venueFacts, venueHours, type VenueFacts } from "./bargames.js";
 import { MAX_HEIGHT, MAX_UPLOAD_MB, MAX_WIDTH } from "./images.js";
 import { MAX_SLIDES, MenuStore } from "./menuStore.js";
+import { buildScene, sceneColors } from "./scene.js";
+import { iconPng, SceneImages } from "./sceneImages.js";
 import { geocode, WeatherService, type WeatherQuery } from "./weather.js";
 
 export interface AppOptions {
@@ -24,6 +27,8 @@ export interface AppOptions {
   basePath?: string;
   /** Outgoing HTTP (Open-Meteo); tests pass a fake. */
   fetch?: typeof fetch;
+  /** How often to look for a changed scene while a TV draws it; tests make it shorter. */
+  sceneWatchMs?: number;
 }
 
 export interface MenuApp {
@@ -35,6 +40,11 @@ export interface MenuApp {
 }
 
 const serverTimeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+
+/** A TV drawing the scene asks at least this often (it refreshes every 15 s). */
+const SCENE_IN_USE_MS = 2 * 60_000;
+/** The first request waits this long for pictures still being made. */
+const SCENE_WAIT_MS = 3_000;
 
 /** Async route errors go to Express instead of becoming unhandled rejections. */
 const safe =
@@ -122,6 +132,58 @@ export async function createApp(o: AppOptions): Promise<MenuApp> {
     return { ...body, version, serverTime: Date.now() };
   }
 
+  // ----------------------------------------------------------------- scene
+  // The TV view for TVs with no browser (SDK 0.35.0, the Roku app): the same playlist as JSON.
+  const sceneImages = new SceneImages(o.dataDir, store.slidesDir);
+
+  async function scene(): Promise<SceneDocument> {
+    const venue = await venueFacts(bg);
+    const p = await playlist();
+    const files = p.slides.map((s) => s.url.slice("/slides/".length));
+    // Pictures not ready in time join at the next fetch; the watcher below says when.
+    let timer: NodeJS.Timeout | undefined;
+    await Promise.race([sceneImages.prepare(files), new Promise((r) => (timer = setTimeout(r, SCENE_WAIT_MS)))]);
+    clearTimeout(timer);
+    const pictures = new Map<string, string>();
+    p.slides.forEach((s, i) => {
+      const url = sceneImages.url(files[i]);
+      if (url) pictures.set(s.id, url);
+    });
+    return buildScene({ playlist: p, colors: sceneColors(venue?.colors), playUrl: venue?.playUrl ?? undefined, pictures, now: Date.now() });
+  }
+
+  // While a TV draws the scene, tell the box as soon as it changes (a staff edit, a schedule
+  // or closing time, new weather), so the TV fetches then and not at its next refresh.
+  let sceneAskedAt = -Infinity;
+  let sceneTag = "";
+  let checking = false;
+  async function checkScene() {
+    if (checking || Date.now() - sceneAskedAt > SCENE_IN_USE_MS) return;
+    checking = true;
+    try {
+      const tag = sceneEtag(await scene());
+      if (tag === sceneTag) return;
+      sceneTag = tag;
+      await bg.sceneChanged();
+    } catch (err) {
+      log.warn("scene", "couldn't check for changes", { err: String(err) });
+    } finally {
+      checking = false;
+    }
+  }
+  const watcher = bg.connected ? setInterval(() => void checkScene(), o.sceneWatchMs ?? 5_000) : undefined;
+  watcher?.unref();
+  const tidyPictures = () => {
+    void sceneImages.prune(() => store.getSlides().map((s) => s.file));
+    // On a box, have the pictures ready before a TV asks. Standalone nobody draws scenes.
+    if (bg.connected) void sceneImages.prepare(store.getSlides().filter((s) => !s.hidden).map((s) => s.file));
+  };
+  tidyPictures();
+  store.onChange = () => {
+    tidyPictures();
+    if (bg.connected) void checkScene();
+  };
+
   const app = express();
   app.disable("x-powered-by");
   app.set("trust proxy", false);
@@ -154,6 +216,29 @@ export async function createApp(o: AppOptions): Promise<MenuApp> {
     }),
   );
 
+  // No sign-in and no redirect: the TV sends only the box's screen cookie. The menu is the
+  // same on every TV, so which one asks doesn't matter.
+  app.get(
+    "/tv.json",
+    safe(async (req, res) => {
+      const doc = await scene();
+      // Only the first TV sets the tag: later changes are for the watcher to announce, or a
+      // second TV would miss the one the first happened to fetch.
+      if (Date.now() - sceneAskedAt > SCENE_IN_USE_MS) sceneTag = sceneEtag(doc);
+      sceneAskedAt = Date.now();
+      bg.sendScene(req, res, doc);
+    }),
+  );
+  app.get(
+    "/scene-icons/:name",
+    safe(async (req, res) => {
+      const png = await iconPng(String(req.params.name));
+      if (!png) return void res.status(404).end();
+      res.set("Cache-Control", "public, max-age=86400");
+      res.type("png").send(png);
+    }),
+  );
+
   // Slide images: named by a random id per upload, so they never change and cache forever.
   app.use(
     "/slides",
@@ -166,6 +251,9 @@ export async function createApp(o: AppOptions): Promise<MenuApp> {
       setHeaders: (res) => res.set("X-Content-Type-Options", "nosniff"),
     }),
   );
+
+  // Copies of slides a scene TV can't load as they are (sceneImages.ts).
+  app.use("/scene-slides", express.static(sceneImages.dir, { immutable: true, maxAge: "365d", index: false, dotfiles: "ignore", fallthrough: false, setHeaders: (res) => res.set("X-Content-Type-Options", "nosniff") }));
 
   // ----------------------------------------------------------------- admin
   // Staff signed in to the venue box's admin get a session without the password (SDK 0.7.0).
@@ -284,5 +372,14 @@ export async function createApp(o: AppOptions): Promise<MenuApp> {
     if (!res.headersSent) res.status(status).json({ ok: false, error: status === 404 ? "Not found." : "Something went wrong." });
   });
 
-  return { app, store, auth, weather, close: () => auth.close() };
+  return {
+    app,
+    store,
+    auth,
+    weather,
+    close: () => {
+      clearInterval(watcher);
+      auth.close();
+    },
+  };
 }

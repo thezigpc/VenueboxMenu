@@ -87,7 +87,7 @@ export interface TestApp {
 }
 
 export async function startApp(
-  opts: { coreUrl?: string; token?: string; adminPassword?: string; gameName?: string; clientDist?: string; basePath?: string } = {},
+  opts: { coreUrl?: string; token?: string; adminPassword?: string; gameName?: string; clientDist?: string; basePath?: string; sceneWatchMs?: number } = {},
 ): Promise<TestApp> {
   const dataDir = mkdtempSync(path.join(os.tmpdir(), "menu-test-"));
   const net = fakeNet();
@@ -99,6 +99,7 @@ export async function startApp(
     gameName: opts.gameName,
     clientDist: opts.clientDist,
     basePath: opts.basePath,
+    sceneWatchMs: opts.sceneWatchMs,
     fetch: net.fetch,
   });
   const server: Server = createServer(menu.app);

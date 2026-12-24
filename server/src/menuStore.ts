@@ -67,6 +67,8 @@ export class MenuStore {
   /** Bumped on every change; part of the playlist's version. */
   revision = 0;
   private queue: Promise<unknown> = Promise.resolve();
+  /** Called after every saved change. */
+  onChange: () => void = () => undefined;
 
   constructor(readonly dataDir: string) {
     this.json = createJsonStore(dataDir);
@@ -89,6 +91,7 @@ export class MenuStore {
   private async saveSlides(): Promise<void> {
     this.revision++;
     await this.json.write(SLIDES_FILE, { slides: this.slides });
+    this.onChange();
   }
 
   getSlides(): Slide[] {
@@ -106,6 +109,7 @@ export class MenuStore {
       this.settings = r.value;
       this.revision++;
       await this.json.write(SETTINGS_FILE, this.settings);
+      this.onChange();
       return r;
     });
   }

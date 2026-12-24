@@ -8,6 +8,7 @@ game: no rooms or players).
 |---|---|---|
 | Phone menu | `/` | The slides as a scrolling menu (what's on now first, then "Later" with times), the weather card |
 | TV view | `/tv` | Full-screen 16:9 slideshow with transitions, scheduled slides and the weather slide |
+| TV scene | `/tv.json` | The same slideshow as JSON, for TVs with no browser (the Venuebox Roku app) |
 | Admin | `/admin` | Password-protected: upload, order, hide, time, schedule and transition per slide; settings; live preview |
 
 ## Features
