@@ -1,4 +1,4 @@
-// The TV view as a scene (SDK 0.35.0): valid JSON, pictures a TV with no browser can load, and
+// The TV view as a scene (SDK 0.36.0): valid JSON, pictures a TV with no browser can load, and
 // the box told when it changes.
 import { after, before, describe, test } from "node:test";
 import assert from "node:assert/strict";
@@ -8,7 +8,9 @@ import type { AddressInfo } from "node:net";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import sharp from "sharp";
-import { checkScene, type SceneDocument, type SceneItem } from "@bargames/sdk";
+import { checkScene, sceneForWire, type SceneDocument, type SceneItem } from "@bargames/sdk";
+import type { Playlist, PublicSlide } from "@menu/shared";
+import { buildScene, sceneColors } from "../src/scene.js";
 import { MAX_SCENE_BYTES, sceneCopy } from "../src/sceneImages.js";
 import { makeImage, startApp, type TestApp } from "./helpers.js";
 
@@ -99,7 +101,7 @@ describe("scene, standalone", () => {
     assert.equal((await again()).status, 200);
   });
 
-  test("weather slide, date and corner weather; the time is left out", async () => {
+  test("weather slide, date and corner weather, and a clock", async () => {
     const weather = { location: { latitude: 35.6, longitude: -82.55, label: "Asheville" }, mode: "slides", every: 2 };
     for (const forecast of ["hours", "days"]) {
       for (const position of ["top-left", "bottom-right"]) {
@@ -108,7 +110,9 @@ describe("scene, standalone", () => {
         const all = texts(d);
         assert.ok(all.includes("Asheville") && all.includes("Partly cloudy") && all.includes("61°F"), all.join("|"));
         assert.ok(all.includes(forecast === "hours" ? "5 PM" : "Thursday"));
-        assert.ok(!all.some((x) => /\d:\d\d/.test(x)));
+        const clock = allItems(d).find((i) => i.type === "clock");
+        assert.ok(clock?.type === "clock" && clock.zone === undefined && clock.time! >= 0 && clock.time! < 86400);
+        assert.equal(d.slides.find((s) => s.id === "weather")?.every, undefined);
         await checkPictures(t, d);
       }
     }
@@ -117,6 +121,67 @@ describe("scene, standalone", () => {
   test("unknown pictures are 404", async () => {
     for (const p of ["/scene-icons/clear-day-999.png", "/scene-icons/x.png", "/scene-slides/none.jpg"]) assert.equal((await t.get(p)).status, 404, p);
     assert.equal((await t.get("/scene-slides/..%2fslides.json")).status, 403);
+  });
+});
+
+describe("scene, level 2 (SDK 0.36.0)", () => {
+  const NOW = Date.UTC(2026, 11, 24, 20, 0);
+  const slide = (i: number, over: Partial<PublicSlide> = {}): PublicSlide => ({ id: `slide-${String(i).padStart(6, "0")}`, url: `/slides/${i}.jpg`, width: 1920, height: 1080, title: "", durationSec: 10, schedule: null, transition: "crossfade", hours: null, ...over });
+  const hour = { time: "2026-12-24T17:00", temp: 61, code: 2, isDay: true, precipChance: 10 };
+  const day = { date: "2026-12-25", high: 65, low: 40, code: 2 };
+  const data = { label: "Asheville 🍺", units: "imperial", now: { temp: 61, feelsLike: 60, code: 2, isDay: true, wind: 5 }, hours: Array(5).fill(hour), days: Array(4).fill(day) };
+  const build = (n: number, weather: [string, number] | null, over: object = {}, slides = Array.from({ length: n }, (_, i) => slide(i))) => {
+    const playlist = {
+      name: "Kava 🍹 Menu", slides, defaultDurationSec: 10, transition: "crossfade", timezone: "America/New_York", hours: null,
+      weather: weather && { mode: weather[0], every: weather[1], durationSec: 15, forecast: "hours", data },
+      overlay: { time: true, date: true, position: "top-right", hour24: false, weather: { now: data.now, units: "imperial" } },
+      ...over,
+    } as unknown as Playlist;
+    const doc = buildScene({ playlist, colors: sceneColors(null), playUrl: "https://play.example", pictures: new Map(slides.map((s) => [s.id, s.url.slice(1)])), now: NOW });
+    const raw = JSON.stringify(sceneForWire(doc, NOW));
+    const c = checkScene(JSON.parse(raw), raw);
+    assert.deepEqual([c.errors, c.warnings], [[], []], `${n} slides, weather ${weather}`);
+    return doc;
+  };
+
+  test("the weather on its own timer, and every slide named and needing its picture", () => {
+    const d = build(3, ["minutes", 10]);
+    assert.deepEqual(d.slides.filter((s) => s.every).map((s) => [s.id, s.every, s.seconds]), [["weather", 10, 15]]);
+    assert.equal(new Set(d.slides.map((s) => s.id)).size, d.slides.length);
+    for (const s of d.slides) if (!s.every) assert.ok(s.items[0].type === "image" && s.items[0].required);
+  });
+
+  test("valid and within the size limit for any menu, with every slide in it", () => {
+    for (const n of [0, 1, 2, 59, 60, 100, 190, 199]) {
+      for (const w of [null, ["minutes", 1], ["minutes", 240], ["slides", 1], ["slides", 7], ["slides", 100]] as ([string, number] | null)[]) {
+        const d = build(n, w);
+        const at = `${n} slides, weather ${w}`;
+        assert.equal(new Set(d.slides.flatMap((s) => s.items).flatMap((i) => (i.type === "image" && i.w === 1920 ? [i.url] : []))).size, n, at);
+        assert.equal(d.slides.some((s) => s.id === "weather"), !!w, at);
+      }
+    }
+    assert.equal(build(200, null).slides.length, 200);
+  });
+
+  test("each slide's own transition", () => {
+    const d = build(2, null, {}, [slide(1, { transition: "none" }), slide(2, { transition: "zoom" })]);
+    assert.deepEqual(d.slides.map((s) => s.transition), ["none", "fade"]);
+  });
+
+  test("an app too old for the clock draws no empty box", () => {
+    const d = build(1, null, { overlay: { time: true, date: false, position: "top-left", hour24: true, weather: null } });
+    assert.deepEqual(d.slides[0].items.map((i) => i.type), ["image", "grid", "clock"]);
+  });
+
+  test("captions stay clear of the QR code and the corner readout", () => {
+    for (const position of ["top-left", "top-right", "bottom-left", "bottom-right"]) {
+      const d = build(1, null, { overlay: { time: true, date: true, position, hour24: false, weather: null } });
+      const c = d.captions!;
+      for (const i of [...d.overlay!, ...d.slides[0].items.slice(1)]) {
+        if (!("w" in i) || !("h" in i) || !i.w || !i.h) continue;
+        assert.ok(i.x + i.w <= c.x || i.x >= c.x + c.w || i.y + i.h <= c.y || i.y >= c.y + c.h, `${position}: over ${i.type}`);
+      }
+    }
   });
 });
 

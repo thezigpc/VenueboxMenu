@@ -14,17 +14,32 @@ describe("the rotation as a list to loop", () => {
     assert.deepEqual(show(list(3, weather("slides", 2))), ["1", "2", "w", "3", "1", "w", "2", "3", "w"]);
   });
 
-  test("weather every minute: as many passes as that takes", () => {
-    assert.deepEqual(show(list(3, weather("minutes", 1))), ["1", "2", "3", "1", "2", "3", "w"]);
+  test("weather every N minutes: on its own timer, after the passes that fill the interval", () => {
+    const items = loopItems(list(3, weather("minutes", 2)), 0, 200);
+    assert.equal(items.map((i) => (i.kind === "slide" ? i.slide.id.slice(1) : "w")).join(""), "123123123123w"); // 105 s between
+    assert.deepEqual(items.map((i) => i.every), [...Array(12).fill(undefined), 2]);
   });
 
-  test("a single slide stays up between weathers", () => {
-    const items = loopItems(list(1, weather("minutes", 90)), 0, 60);
-    assert.deepEqual(items.map((i) => [i.kind, i.durationMs / 1000]), [["slide", 3600], ["slide", 1800], ["weather", 15]]);
+  test("weather every N slides has no timer", () => {
+    assert.ok(loopItems(list(3, weather("slides", 2)), 0, 200).every((i) => i.every === undefined));
   });
 
-  test("an interval too long for the list: whole passes, then the weather", () => {
-    const r = show(list(8, weather("minutes", 60)));
+  test("a single slide, or none, stays up between weathers", () => {
+    const seconds = (n: number, every: number) => loopItems(list(n, weather("minutes", every)), 0, 200).map((i) => [i.kind, i.durationMs / 1000, i.every]);
+    assert.deepEqual(seconds(1, 10), [["slide", 585, undefined], ["weather", 15, 10]]);
+    assert.deepEqual(seconds(1, 90), [["slide", 3600, undefined], ["weather", 15, 90]]);
+    assert.deepEqual(seconds(0, 10), [["empty", 585, undefined], ["weather", 15, 10]]);
+  });
+
+  test("a big menu: all of it, with the timed weather among the slides an older app reads", () => {
+    const r = show(list(150, weather("minutes", 10)), 200);
+    assert.equal(r.length, 151);
+    assert.equal(r.indexOf("w"), 59);
+    assert.deepEqual(r.filter((x) => x !== "w"), Array.from({ length: 150 }, (_, i) => String(i + 1)));
+  });
+
+  test("a long interval: as many whole passes as an older app reads, then the weather", () => {
+    const r = show(list(8, weather("minutes", 60)), 200);
     assert.equal(r.length, 7 * 8 + 1);
     assert.equal(r.at(-1), "w");
     assert.equal(r.filter((x) => x === "8").length, 7);

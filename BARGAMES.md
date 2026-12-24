@@ -1,6 +1,6 @@
 # Bar Games integration: Menu (app)
 
-**Level 1, `kind: "app"`, SDK 0.35.0, game kit 0.10.6.** An app (formerly "display module") has no rooms, players, events or
+**Level 1, `kind: "app"`, SDK 0.36.0, game kit 0.10.6.** An app (formerly "display module") has no rooms, players, events or
 commands. What it takes from the box is the venue's name, theme, location, time zone,
 units, games-list address and announcement.
 
@@ -11,13 +11,15 @@ units, games-list address and announcement.
 `https://<venue host>/menu/`). `npx bargames validate .` passes (with the
 expected "not pinned by digest" warning).
 
-## `npx bargames check` (SDK 0.35.0 mock box with `--base /menu`, server on a spare port)
+## `npx bargames check` (SDK 0.36.0 mock box with `--base /menu`, server on a spare port)
 ```
-menu@0.9.0 · level 1 · http://127.0.0.1:3116
+menu@0.10.0 · level 1 · http://127.0.0.1:3116
 ✓ health /health → 200
 ✓ /__bargames/venue.json returns the box's branding ("Menu (mock)")
 ✓ /__bargames/theme.css served
 ✓ scene (routes.scene) /tv.json → a valid scene, with an ETag
+✓ scene (routes.scene): 7 pictures fetched
+✓ scene (routes.scene) uses rounded corners or blends: look at it with "Older TV" ticked in the preview (/__bargames/scene-preview?url=/tv.json)
 ✓ phone page (routes.player) / → 200
 ✓ TV view (routes.table) /tv → 200
 
@@ -71,12 +73,13 @@ Checked by hand through the mock gateway (`--announce`). The mock lists the menu
   `venue.json`, since the mock can't set them. Every combination of
   everywhere/tvs/phones × top/bottom behaves as above. Standalone shows no link and no strip.
 
-## Native scene (SDK 0.35.0, box 0.54.0: the Venuebox Roku app)
+## Native scene (SDK 0.36.0, box 0.56.0: the Venuebox Roku app)
 - `GET /tv.json` (`routes.scene`) is what `/tv` shows now, as JSON the TV draws itself. No
   sign-in, no redirect; every link in it is relative, so it works under `/menu/`. The menu is
   the same on every TV, so `bg.screen(req)` isn't used.
 - `server/src/scene.ts` lays it out; `shared/src/loop.ts` writes the rotation out as a list to
-  loop, by running the same `nextItem` as `/tv`.
+  loop. "Weather every N slides" runs the same `nextItem` as `/tv`; "every N minutes" is a
+  slide with its own timer (`every`).
 - Pictures (`server/src/sceneImages.ts`): a slide that is already a plain PNG or JPEG within
   1920x1080 and 1 MB goes out as it is. Others (WebP, heavy PNGs, progressive JPEGs) get a copy
   in `DATA_DIR/scene/`, made in the background on a box. A slide whose picture isn't ready or
@@ -85,18 +88,30 @@ Checked by hand through the mock gateway (`--announce`). The mock lists the menu
   compares it every 5 s, and right after a staff edit, and tells the box when it differs. So
   schedule and closing times, new weather and edits all count. Business hours can be up to
   30 s late (the SDK's venue cache).
-- Different from `/tv`, because scenes v1 has no way to say it:
-  - no time in the corner readout (there's no clock item); the date and weather are there;
-  - one transition for all slides (fade or none), and no gradient behind the weather;
-  - at most 60 entries: with a long weather interval and a short menu the weather comes at a
-    slightly different interval, and with more than 60 slides on, only the first ones show;
-  - no logo on "Menu coming soon" (the venue's may be an SVG); no remote paging.
+- Level 2 (SDK 0.36.0): the clock, `every`, up to 200 slides, each slide's own transition,
+  rounded corners, a blend behind the weather, and:
+  - `id` on every slide (the slide's own id; `-2`, `-3` when the list repeats it), so the TV
+    keeps its place when the menu changes;
+  - `required` on slide pictures: one that won't load is skipped, as on `/tv`;
+  - `captions`: along the bottom, beside the QR code and the corner readout;
+  - `offline`: with the box or network away the menu stays up for 4 hours. The TV can't
+    follow schedules or closing times in that time.
+- Older Roku apps (0.4.x) skip what they don't know, and the scene is made for that:
+  - they play the timed weather in its place in the list, so the menu is repeated to fill the
+    interval (within the 60 slides they read) and the weather comes about as often;
+  - in a menu of 60 or more the weather sits at place 60, and they show the first 59 slides;
+  - the clock's box is a one-cell grid, which they skip along with the clock.
+- A menu of 60 or more with the weather every few slides gets fewer weather slides when the
+  document would pass 256 KB.
+- Different from `/tv`: every transition but "none" is a fade; no logo on "Menu coming soon"
+  (the venue's may be an SVG); no remote paging.
 - The box's TV app draws the staff announcement, so it isn't in the scene.
 - Off a box `/tv.json` answers too, but nothing asks for it, and no copies are made until
   something does.
 - Tests: `shared/test/loop.test.ts`, `server/test/scene.test.ts`. By hand on
-  `mock-box --base /menu`: the scene preview beside `/tv`, an edit and a closing time both
-  reported to the box. Not tried on a real Roku.
+  `mock-box --base /menu`: the scene preview beside `/tv` and as an older TV, the clock, the
+  weather coming when due, an edit and a closing time both reported to the box. 0.9.0's scene
+  was cast to a real Roku (app 0.4.2); level 2 not yet.
 
 ## Paging the TV by remote, keyboard or touch (0.8.0)
 - Keys (TvPage `useManualMoves`):
@@ -243,7 +258,7 @@ They also run it against a fake box core. The venue's location, zone and units b
 defaults, and the admin's own choices override them.
 
 ## Image
-- `ghcr.io/thezigpc/menu:<version>` (0.9.0 is on SDK 0.35.0, kit 0.10.6), published by `.github/workflows/publish-image.yml`
+- `ghcr.io/thezigpc/menu:<version>` (0.10.0 is on SDK 0.36.0, kit 0.10.6), published by `.github/workflows/publish-image.yml`
   (copied unchanged from the snippet).
 - Repo: https://github.com/thezigpc/VenueboxMenu (public). The package is public too; an
   anonymous pull of 0.1.0 returned 200. The workflow's build on GitHub is the
